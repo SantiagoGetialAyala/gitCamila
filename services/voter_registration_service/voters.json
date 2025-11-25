@@ -1,0 +1,13 @@
+[
+  {"user_id":"u001","name":"Alice","region":"north"},
+  {"user_id":"u002","name":"Bob","region":"south"},
+  {"user_id":"u003","name":"Carol","region":"east"},
+  {"user_id":"u004","name":"Dave","region":"west"},
+  {"user_id":"u005","name":"Eve","region":"north"},
+  {"user_id":"u006","name":"Frank","region":"south"},
+  {"user_id":"u007","name":"Grace","region":"east"},
+  {"user_id":"u008","name":"Heidi","region":"west"},
+  {"user_id":"u009","name":"Ivan","region":"north"},
+  {"user_id":"u010","name":"Judy","region":"south"}
+]
+

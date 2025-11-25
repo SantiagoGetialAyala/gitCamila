@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Global Results</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 20px; }
+    #status { margin-bottom: 10px; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; }
+  </style>
+</head>
+<body>
+  <h1>Global Results</h1>
+  <div id="status">Connecting...</div>
+  <table>
+    <thead><tr><th>Candidate</th><th>Votes</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script>
+    const status = document.getElementById('status');
+    const rows = document.getElementById('rows');
+    const ws = new WebSocket('ws://' + location.hostname + ':8081');
+    ws.onopen = () => status.textContent = 'Connected';
+    ws.onclose = () => status.textContent = 'Disconnected';
+    ws.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        const totals = data.totals || {};
+        rows.innerHTML = Object.keys(totals).sort().map(k => `<tr><td>${k}</td><td>${totals[k]}</td></tr>`).join('');
+      } catch {}
+    };
+  </script>
+</body>
+</html>
+

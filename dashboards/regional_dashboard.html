@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Regional Results</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 20px; }
+    #status { margin-bottom: 10px; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; }
+    select { margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Regional Results</h1>
+  <div>
+    <label>Region: <select id="region">
+      <option value="all">All</option>
+      <option value="north">north</option>
+      <option value="south">south</option>
+      <option value="east">east</option>
+      <option value="west">west</option>
+    </select></label>
+  </div>
+  <div id="status">Connecting...</div>
+  <table>
+    <thead><tr><th>Candidate</th><th>Votes</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script>
+    const status = document.getElementById('status');
+    const rows = document.getElementById('rows');
+    const regionSel = document.getElementById('region');
+    let ws;
+    function connect() {
+      const region = regionSel.value;
+      const path = region === 'all' ? '/regional' : `/regional/${region}`;
+      ws = new WebSocket('ws://' + location.hostname + ':8082' + path);
+      ws.onopen = () => status.textContent = 'Connected';
+      ws.onclose = () => status.textContent = 'Disconnected';
+      ws.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          const counts = data.counts || {};
+          rows.innerHTML = Object.keys(counts).sort().map(k => `<tr><td>${k}</td><td>${counts[k]}</td></tr>`).join('');
+        } catch {}
+      };
+    }
+    regionSel.addEventListener('change', () => { try { ws && ws.close(); } catch {} connect(); });
+    connect();
+  </script>
+</body>
+</html>
+

@@ -1,0 +1,250 @@
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.1
+    environment:
+      - ZOOKEEPER_CLIENT_PORT=2181
+      - ZOOKEEPER_TICK_TIME=2000
+    ports:
+      - "2181:2181"
+    networks:
+      - kafka-net
+    volumes:
+      - zookeeper_data:/bitnami/zookeeper
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc 'echo ruok | nc -w 1 localhost 2181 | grep imok' "]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.1
+    depends_on:
+      - zookeeper
+    environment:
+      - KAFKA_BROKER_ID=1
+      - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=false
+    ports:
+      - "9092:9092"
+    networks:
+      - kafka-net
+    volumes:
+      - kafka_data:/bitnami/kafka
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc 'kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1' "]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.1
+    depends_on:
+      - kafka
+    entrypoint: ["bash","-lc"]
+    command: >
+      "until kafka-topics --bootstrap-server kafka:9092 --list; do echo waiting kafka; sleep 3; done && 
+      kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic eligible_voters --partitions 3 --replication-factor 1 --config cleanup.policy=compact --config min.compaction.lag.ms=0 && 
+      kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic raw_votes --partitions 3 --replication-factor 1 --config cleanup.policy=compact --config min.compaction.lag.ms=0 && 
+      kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic security_alerts --partitions 3 --replication-factor 1"
+    networks:
+      - kafka-net
+    restart: on-failure
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_PASS=guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - rabbit-net
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  voter_registration_service:
+    build: ./services/voter_registration_service
+    depends_on:
+      - kafka
+      - kafka-init
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - TOPIC=eligible_voters
+    networks:
+      - services-net
+      - kafka-net
+    restart: unless-stopped
+
+  user_validation_service:
+    build: ./services/user_validation_service
+    depends_on:
+      - kafka
+      - kafka-init
+      - rabbitmq
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=eligible_voters
+      - RABBITMQ_HOST=rabbitmq
+      - RPC_QUEUE=user_validation_queue
+    networks:
+      - services-net
+      - kafka-net
+      - rabbit-net
+    restart: unless-stopped
+
+  voting_api:
+    build: ./services/voting_api
+    depends_on:
+      - rabbitmq
+      - user_validation_service
+      - kafka
+      - kafka-init
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+      - RPC_QUEUE=user_validation_queue
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=raw_votes
+    ports:
+      - "5001:5000"
+    networks:
+      - services-net
+      - rabbit-net
+      - kafka-net
+    restart: unless-stopped
+
+  vote_processor:
+    build: ./services/vote_processor
+    depends_on:
+      - kafka
+      - kafka-init
+      - rabbitmq
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=raw_votes
+      - RABBITMQ_HOST=rabbitmq
+      - FANOUT_EXCHANGE=live_results_global
+    networks:
+      - services-net
+      - kafka-net
+      - rabbit-net
+    restart: unless-stopped
+
+  regional_rollup_service:
+    build: ./services/regional_rollup_service
+    depends_on:
+      - kafka
+      - kafka-init
+      - rabbitmq
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=raw_votes
+      - RABBITMQ_HOST=rabbitmq
+      - TOPIC_EXCHANGE=live_results_regional
+    networks:
+      - services-net
+      - kafka-net
+      - rabbit-net
+    restart: unless-stopped
+
+  bot_detector_service:
+    build: ./services/bot_detector_service
+    depends_on:
+      - kafka
+      - kafka-init
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - CONSUME_TOPIC=raw_votes
+      - ALERT_TOPIC=security_alerts
+    networks:
+      - services-net
+      - kafka-net
+    restart: unless-stopped
+
+  analytics_archiver:
+    build: ./services/analytics_archiver
+    depends_on:
+      - kafka
+      - kafka-init
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=raw_votes
+    networks:
+      - services-net
+      - kafka-net
+    restart: unless-stopped
+
+  global_dashboard_worker:
+    build: ./services/global_dashboard_worker
+    depends_on:
+      - rabbitmq
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+      - FANOUT_EXCHANGE=live_results_global
+      - WS_PORT=8081
+    ports:
+      - "8081:8081"
+    networks:
+      - services-net
+      - rabbit-net
+    restart: unless-stopped
+
+  regional_dashboard_worker:
+    build: ./services/regional_dashboard_worker
+    depends_on:
+      - rabbitmq
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+      - TOPIC_EXCHANGE=live_results_regional
+      - WS_PORT=8082
+    ports:
+      - "8082:8082"
+    networks:
+      - services-net
+      - rabbit-net
+    restart: unless-stopped
+
+  dashboard_server:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./dashboards:/app
+    command: ["python","-m","http.server","8000"]
+    ports:
+      - "8000:8000"
+    networks:
+      - services-net
+    restart: unless-stopped
+
+  vote_generator_service:
+    build: ./services/vote_generator_service
+    depends_on:
+      - voting_api
+    environment:
+      - API_URL=http://voting_api:5000/vote
+      - SLEEP_MS=300
+    networks:
+      - services-net
+    restart: unless-stopped
+
+networks:
+  kafka-net:
+  rabbit-net:
+  services-net:
+
+volumes:
+  zookeeper_data:
+  kafka_data:
+  rabbitmq_data:
